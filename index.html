@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>의약품 배송 최적 동선</title>
+<style>
+:root{--bg:#F3F6F7;--panel:#fff;--ink:#14262B;--mute:#5A6D72;--line:#D5DFE2;--teal:#0F5E6B;--go:#1F8A5B}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Pretendard","Apple SD Gothic Neo","Malgun Gothic",sans-serif}
+main{max-width:1200px;margin:auto;padding:16px;display:grid;gap:16px;grid-template-columns:380px minmax(0,1fr)}
+@media(max-width:850px){main{grid-template-columns:1fr}}
+h1{font-size:1.4rem;margin:0;grid-column:1/-1}h2{font-size:1rem;margin:14px 0 6px}h2:first-child{margin-top:0}
+section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+input,textarea{width:100%;font:inherit;border:1px solid var(--line);border-radius:6px;padding:8px;background:var(--bg);color:var(--ink)}
+textarea{min-height:80px;font-size:13px}small{color:var(--mute)}
+button{font:inherit;font-weight:600;border:0;border-radius:6px;padding:8px 12px;margin:6px 6px 0 0;cursor:pointer;background:var(--teal);color:#fff}
+button.alt{background:transparent;color:var(--teal);border:1px solid var(--teal)}button:disabled{opacity:.5}
+#book{max-height:300px;overflow:auto;margin-top:8px;border-top:1px solid var(--line)}
+.row{display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}.row input{width:auto}.row div{flex:1;min-width:0}
+.x{background:none;color:var(--mute);padding:2px 8px;margin:0}
+#map{width:100%;height:420px;border-radius:8px;background:var(--bg)}
+ol{list-style:none;padding:0;margin:10px 0 0}li{display:flex;gap:10px;align-items:baseline;padding:7px 0;border-bottom:1px solid var(--line)}
+li b,.pin{min-width:26px;height:26px;border-radius:50%;background:var(--teal);color:#fff;display:inline-grid;place-items:center;font-size:12px;font-weight:700}
+.pin{border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.4)}li div{flex:1}li a{color:var(--go);white-space:nowrap}
+#sum{font-weight:600;color:var(--go);margin-top:10px}#msg{color:#C0392B;min-height:1em}
+</style></head><body><main>
+<h1>의약품 배송 최적 동선</h1>
+<section>
+<details id="keyBox"><summary><b>카카오 앱 키 설정</b></summary>
+<input id="key" placeholder="JavaScript 키"><button id="saveKey">키 저장</button>
+<small>developers.kakao.com → 내 애플리케이션 → 앱 키의 JavaScript 키. 플랫폼 → Web에 이 페이지 주소를 등록해야 합니다.</small></details>
+<h2>출발지</h2>
+<input id="start" placeholder="예: 인천 남동구 남동대로 123"><button class="alt" id="saveStart">출발지 저장</button><small id="stInfo"></small>
+<h2>주소록에 추가</h2>
+<textarea id="add" placeholder="한 줄에 하나: 이름, 주소&#10;서울약국, 인천 남동구 인하로 100"></textarea>
+<button id="addBtn">주소록에 저장</button>
+<h2>오늘 배송할 곳</h2>
+<input id="q" placeholder="이름이나 주소로 검색">
+<button class="alt" id="all">보이는 항목 전체 선택</button><button class="alt" id="none">선택 해제</button>
+<div id="book"></div>
+<label class="row"><input type="checkbox" id="ret"> 마지막에 출발지로 복귀</label>
+<button id="go">동선 계산</button>
+<p id="msg"></p>
+<button class="alt" id="exp">주소록 내보내기</button><button class="alt" id="impBtn">가져오기</button><input type="file" id="imp" accept=".json" hidden>
+</section>
+<section>
+<div id="map"></div><div id="sum"></div><ol id="out"></ol>
+<button class="alt" id="copy" hidden>순서 복사</button>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id),msg=t=>$('msg').textContent=t,esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const LS={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},set(k,v){localStorage.setItem(k,JSON.stringify(v))}};
+let places=LS.get('places',[]),start=LS.get('start',null),sel=new Set(),geo,ps,map,layers=[];
+function loadSdk(key){return new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://dapi.kakao.com/v2/maps/sdk.js?autoload=false&libraries=services&appkey='+encodeURIComponent(key);
+s.onload=()=>kakao.maps.load(()=>{geo=new kakao.maps.services.Geocoder();ps=new kakao.maps.services.Places();map=new kakao.maps.Map($('map'),{center:new kakao.maps.LatLng(37.4563,126.7052),level:7});ok()});s.onerror=no;document.head.appendChild(s)})}
+function find(addr,name){return new Promise(ok=>{const S=kakao.maps.services.Status.OK;
+geo.addressSearch(addr,(r,st)=>{if(st===S&&r[0])return ok({lat:+r[0].y,lng:+r[0].x});
+ps.keywordSearch((name?name+' ':'')+addr,(r2,st2)=>ok(st2===S&&r2[0]?{lat:+r2[0].y,lng:+r2[0].x}:null))})})}
+function render(){const q=$('q').value.trim(),v=places.filter(p=>!q||(p.name+p.addr).includes(q));
+$('book').innerHTML=v.length?v.map(p=>'<label class="row"><input type="checkbox" data-id="'+p.id+'"'+(sel.has(p.id)?' checked':'')+'><div>'+esc(p.name)+'<br><small>'+esc(p.addr)+'</small></div><button class="x" data-del="'+p.id+'" title="삭제">✕</button></label>').join(''):'<p><small>'+(places.length?'검색 결과가 없습니다.':'주소록이 비어 있습니다.')+'</small></p>';
+$('go').textContent='선택한 '+sel.size+'곳 동선 계산';if(start){$('start').value=start.addr;$('stInfo').textContent=' 저장됨'}}
+function save(){places.sort((a,b)=>a.name.localeCompare(b.name,'ko'));LS.set('places',places);render()}
+$('book').onclick=e=>{const d=e.target.closest('[data-del]');if(!d)return;e.preventDefault();const p=places.find(x=>x.id===d.dataset.del);if(confirm(p.name+'을(를) 주소록에서 삭제할까요?')){places=places.filter(x=>x!==p);sel.delete(p.id);save()}};
+$('book').onchange=e=>{const id=e.target.dataset.id;if(id){e.target.checked?sel.add(id):sel.delete(id);render()}};
+$('q').oninput=render;$('all').onclick=()=>{$('book').querySelectorAll('[data-id]').forEach(c=>sel.add(c.dataset.id));render()};$('none').onclick=()=>{sel.clear();render()};
+const ready=()=>geo?true:(msg('먼저 카카오 앱 키를 저장하세요.'),$('keyBox').open=true,false);
+$('saveKey').onclick=()=>{const k=$('key').value.trim();if(!k)return;LS.set('key',k);location.reload()};
+$('saveStart').onclick=async()=>{if(!ready())return;const a=$('start').value.trim();const g=a&&await find(a);if(!g)return msg('출발지 주소를 찾지 못했습니다. 도로명 주소로 입력해 보세요.');start={name:'출발지',addr:a,...g};LS.set('start',start);msg('');render()};
+$('addBtn').onclick=async()=>{if(!ready())return;const rows=$('add').value.split('\n').map(l=>l.split(/\t|,/).map(s=>s.trim())).filter(p=>p[0]&&p[1]);if(!rows.length)return msg('“이름, 주소” 형식으로 입력하세요.');
+$('addBtn').disabled=true;const bad=[];for(const p of rows){const name=p[0],addr=p.slice(1).join(' '),g=await find(addr,name);g?places.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),name,addr,...g}):bad.push(p.join(', '))}
+save();$('add').value=bad.join('\n');msg(bad.length?'주소를 찾지 못한 곳은 입력칸에 남겨 두었습니다. 주소를 고쳐 다시 저장하세요.':rows.length+'곳을 저장했습니다.');$('addBtn').disabled=false};
+function km(a,b){const r=Math.PI/180,d=Math.sin((b.lat-a.lat)*r/2)**2+Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin((b.lng-a.lng)*r/2)**2;return 12742*Math.asin(Math.sqrt(d))}
+function len(t,ret){let s=0;for(let i=1;i<t.length;i++)s+=km(t[i-1],t[i]);return ret?s+km(t[t.length-1],t[0]):s}
+function solve(st,pts,ret){let t=[st],left=pts.slice();while(left.length){const c=t[t.length-1];let bi=0;left.forEach((p,i)=>{if(km(c,p)<km(c,left[bi]))bi=i});t.push(left.splice(bi,1)[0])}
+let better=true;while(better){better=false;for(let i=1;i<t.length-1;i++)for(let j=i+1;j<t.length;j++){const n=t.slice(0,i).concat(t.slice(i,j+1).reverse(),t.slice(j+1));if(len(n,ret)<len(t,ret)-1e-9){t=n;better=true}}}return t}
+$('go').onclick=()=>{msg('');if(!ready())return;if(!start)return msg('먼저 출발지를 저장하세요.');const pts=places.filter(p=>sel.has(p.id));if(!pts.length)return msg('배송할 곳을 체크하세요.');
+const ret=$('ret').checked,t=solve(start,pts,ret);$('sum').textContent='총 '+pts.length+'곳 · 직선거리 약 '+len(t,ret).toFixed(1)+' km';
+$('out').innerHTML=t.map((p,i)=>'<li><b>'+(i||'출')+'</b><div>'+esc(p.name)+' <small>'+esc(p.addr)+(i?' · '+km(t[i-1],p).toFixed(1)+' km':'')+'</small></div>'+(i?'<a target="_blank" rel="noopener" href="https://map.kakao.com/link/to/'+encodeURIComponent(p.name)+','+p.lat+','+p.lng+'">길찾기</a>':'')+'</li>').join('');
+layers.forEach(l=>l.setMap(null));layers=[];const ll=p=>new kakao.maps.LatLng(p.lat,p.lng),b=new kakao.maps.LatLngBounds();
+const path=(ret?t.concat([t[0]]):t).map(ll);layers.push(new kakao.maps.Polyline({map,path,strokeWeight:4,strokeColor:'#1F8A5B',strokeOpacity:.9}));
+t.forEach((p,i)=>{b.extend(ll(p));layers.push(new kakao.maps.CustomOverlay({map,position:ll(p),content:'<span class="pin" title="'+esc(p.name)+'">'+(i||'S')+'</span>'}))});map.setBounds(b);
+$('copy').hidden=false;$('copy').textContent='순서 복사';$('copy').onclick=()=>navigator.clipboard.writeText(t.map((p,i)=>(i?i+'. ':'출발: ')+p.name+' ('+p.addr+')').join('\n')).then(()=>$('copy').textContent='복사됨')};
+$('exp').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({start,places},null,1)],{type:'application/json'}));a.download='배송주소록.json';a.click()};
+$('impBtn').onclick=()=>$('imp').click();$('imp').onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());if(Array.isArray(d.places)){const ids=new Set(places.map(p=>p.id));places=places.concat(d.places.filter(p=>!ids.has(p.id)))}if(d.start&&!start){start=d.start;LS.set('start',start)}save();msg('주소록을 가져왔습니다.')}catch(err){msg('파일을 읽지 못했습니다.')}};
+render();const key=LS.get('key','');$('key').value=key;if(key)loadSdk(key).catch(()=>msg('카카오 지도를 불러오지 못했습니다. 앱 키와 등록된 사이트 주소를 확인하세요.'));else $('keyBox').open=true;
+</script></body></html>
